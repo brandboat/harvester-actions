@@ -1,0 +1,59 @@
+# Copy BuildKit cache mounts (RUN --mount=type=cache,id=...) out of the
+# builder and save them to the GitHub Actions cache. Run it after the build
+# that filled the mounts, typically only on branch pushes so pull requests
+# stay restore-only and read their base branch's cache.
+#
+# See restore-buildkit-cache-mounts for a full example; `mounts`, `path`,
+# and `builder` must match the restore step.
+#
+# Reference usage:
+#    steps:
+#      ...
+#      - uses: harvester/harvester-actions/actions/save-buildkit-cache-mounts@<sha> # main
+#        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+#        with:
+#          key: myrepo-go-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+#          mounts: |
+#            myrepo-go-mod
+#            myrepo-go-build
+
+name: 'Save BuildKit Cache Mounts'
+description: 'Extract BuildKit cache mount contents from the builder and save them to the GitHub Actions cache'
+
+inputs:
+  mounts:
+    description: 'Newline-separated list of cache mount ids, as used in RUN --mount=type=cache,id=<id> (letters, digits, ".", "_", "-")'
+    required: true
+  key:
+    description: 'GitHub Actions cache key to save under; cache entries are immutable, so include something unique such as github.sha'
+    required: true
+  path:
+    description: 'Directory on the runner to extract into; must match restore-buildkit-cache-mounts'
+    required: false
+    default: ${{ runner.temp }}/buildkit-cache-mounts
+  builder:
+    description: 'Buildx builder to extract from; empty uses BUILDX_BUILDER or the current builder'
+    required: false
+    default: ''
+  helper-image:
+    description: 'Image with a POSIX shell and tar, used to copy files out of the cache mounts'
+    required: false
+    default: 'registry.suse.com/bci/bci-busybox:latest'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Extract BuildKit cache mounts
+      shell: bash
+      env:
+        MOUNTS: ${{ inputs.mounts }}
+        CACHE_PATH: ${{ inputs.path }}
+        BUILDER: ${{ inputs.builder }}
+        HELPER_IMAGE: ${{ inputs.helper-image }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/buildkit-cache-mounts.sh" extract
+
+    - name: Save cache
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
