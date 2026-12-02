@@ -130,10 +130,19 @@ inject() {
   local run="RUN --network=none --mount=type=bind,target=/cache-source"
   local copy=()
   local i
+  local found=0
   for i in "${!ids[@]}"; do
     run+=" --mount=type=cache,target=/mnt/$i,id=${ids[$i]}"
     copy+=("if [ -f /cache-source/${ids[$i]}.tar ]; then tar -xpf /cache-source/${ids[$i]}.tar -C /mnt/$i; fi")
+    if [[ -f "$CACHE_PATH/${ids[$i]}.tar" ]]; then
+      found=1
+    fi
   done
+
+  if [[ $found -eq 0 ]]; then
+    echo "No cache restored for any mount; nothing to inject."
+    return 0
+  fi
 
   mkdir -p "$CACHE_PATH"
   # The cache directory is the build context, bound at /cache-source.
