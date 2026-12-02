@@ -3,8 +3,9 @@
 # that filled the mounts, typically only on branch pushes so pull requests
 # stay restore-only and read their base branch's cache.
 #
-# See restore-buildkit-cache-mounts for a full example; `mounts`, `path`,
-# and `builder` must match the restore step.
+# See restore-buildkit-cache-mounts for a full example; `mounts`,
+# `key-prefix`, `path`, and `builder` must match the restore step. The
+# cache is saved under <key-prefix>-<github.sha>.
 #
 # Reference usage:
 #    steps:
@@ -12,7 +13,7 @@
 #      - uses: harvester/harvester-actions/actions/save-buildkit-cache-mounts@<sha> # main
 #        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
 #        with:
-#          key: myrepo-go-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+#          key-prefix: myrepo-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'go.mod', 'go.sum') }}
 #          mounts: |
 #            myrepo-go-mod
 #            myrepo-go-build
@@ -24,8 +25,8 @@ inputs:
   mounts:
     description: 'Newline-separated list of cache mount ids, as used in RUN --mount=type=cache,id=<id> (letters, digits, ".", "_", "-")'
     required: true
-  key:
-    description: 'GitHub Actions cache key to save under; cache entries are immutable, so include something unique such as github.sha'
+  key-prefix:
+    description: 'Cache key prefix; must match restore-buildkit-cache-mounts. Saves under <key-prefix>-<github.sha>'
     required: true
   path:
     description: 'Directory on the runner to extract into; must match restore-buildkit-cache-mounts'
@@ -40,9 +41,22 @@ inputs:
     required: false
     default: 'registry.suse.com/bci/bci-busybox:latest'
 
+outputs:
+  key:
+    value: ${{ steps.keys.outputs.key }}
+    description: 'The cache key saved under, <key-prefix>-<github.sha>'
+
 runs:
   using: 'composite'
   steps:
+    - name: Compute cache keys
+      id: keys
+      shell: bash
+      env:
+        KEY_PREFIX: ${{ inputs.key-prefix }}
+        SHA: ${{ github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/buildkit-cache-mounts.sh" keys
+
     - name: Extract BuildKit cache mounts
       shell: bash
       env:
@@ -56,4 +70,4 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.path }}
-        key: ${{ inputs.key }}
+        key: ${{ steps.keys.outputs.key }}

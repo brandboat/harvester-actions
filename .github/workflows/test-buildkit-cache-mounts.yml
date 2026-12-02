@@ -21,7 +21,8 @@ permissions:
 
 env:
   BUILDX_BUILDER: default
-  CACHE_KEY: test-buildkit-cache-mounts-${{ github.run_id }}-${{ github.run_attempt }}
+  # Unique per run, so the save job never hits an entry from an earlier run.
+  KEY_PREFIX: test-buildkit-cache-mounts-${{ github.run_id }}-${{ github.run_attempt }}
   MOUNTS: |
     test-cache-a
     test-cache-b
@@ -39,7 +40,7 @@ jobs:
         id: restore
         uses: ./actions/restore-buildkit-cache-mounts
         with:
-          key: ${{ env.CACHE_KEY }}
+          key-prefix: ${{ env.KEY_PREFIX }}
           mounts: ${{ env.MOUNTS }}
 
       - name: Fill cache mounts
@@ -54,18 +55,26 @@ jobs:
           EOF
 
       - name: Save
+        id: save
         uses: ./actions/save-buildkit-cache-mounts
         with:
-          key: ${{ env.CACHE_KEY }}
+          key-prefix: ${{ env.KEY_PREFIX }}
           mounts: ${{ env.MOUNTS }}
 
-      - name: Check restore outputs
+      - name: Check outputs
         env:
           CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
           MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
+          RESTORE_KEY: ${{ steps.restore.outputs.key }}
+          SAVE_KEY: ${{ steps.save.outputs.key }}
+          WANT_KEY: ${{ env.KEY_PREFIX }}-${{ github.sha }}
         run: |
           if [[ "$CACHE_HIT" == "true" || -n "$MATCHED_KEY" ]]; then
             echo "::error::unexpected restore: cache-hit=$CACHE_HIT matched-key=$MATCHED_KEY"
+            exit 1
+          fi
+          if [[ "$RESTORE_KEY" != "$WANT_KEY" || "$SAVE_KEY" != "$WANT_KEY" ]]; then
+            echo "::error::keys restore=$RESTORE_KEY save=$SAVE_KEY, want $WANT_KEY"
             exit 1
           fi
 
@@ -82,7 +91,7 @@ jobs:
         id: restore
         uses: ./actions/restore-buildkit-cache-mounts
         with:
-          key: ${{ env.CACHE_KEY }}
+          key-prefix: ${{ env.KEY_PREFIX }}
           mounts: ${{ env.MOUNTS }}
 
       - name: Check cache mount contents

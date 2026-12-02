@@ -3,9 +3,11 @@
 # the runner. Used by restore-buildkit-cache-mounts and
 # save-buildkit-cache-mounts.
 #
-# Usage: buildkit-cache-mounts.sh {prepare|inject|extract}
+# Usage: buildkit-cache-mounts.sh {keys|prepare|inject|extract}
 #
 # Environment:
+#   KEY_PREFIX    cache key prefix (keys only)
+#   SHA           commit sha appended to the key (keys only)
 #   MOUNTS        newline-separated cache mount ids
 #   CACHE_PATH    runner directory holding one <id>.tar per mount id
 #   BUILDER       optional buildx builder name
@@ -18,12 +20,52 @@ set -euo pipefail
 
 mode=${1:-}
 case "$mode" in
-  prepare|inject|extract) ;;
+  keys|prepare|inject|extract) ;;
   *)
-    echo "Usage: $0 {prepare|inject|extract}" >&2
+    echo "Usage: $0 {keys|prepare|inject|extract}" >&2
     exit 1
     ;;
 esac
+
+# keys writes the cache keys built from KEY_PREFIX to GITHUB_OUTPUT:
+#   key          <prefix>-<sha>  exact key to restore and save under
+#   restore-key  <prefix>-       fallback; the newest entry with it wins
+# Callers only choose the prefix, so every commit saves a new entry.
+keys() {
+  local prefix=${KEY_PREFIX:-}
+  # Trim surrounding whitespace and any trailing "-"; the separator is ours.
+  prefix="${prefix#"${prefix%%[![:space:]]*}"}"
+  prefix="${prefix%"${prefix##*[![:space:]]}"}"
+  while [[ "$prefix" == *- ]]; do
+    prefix=${prefix%-}
+  done
+  if [[ -z "$prefix" ]]; then
+    echo "::error::key-prefix is empty"
+    exit 1
+  fi
+  if [[ "$prefix" == *[$'\n',]* ]]; then
+    echo "::error::key-prefix must be one line without commas"
+    exit 1
+  fi
+  : "${SHA:?SHA is required}"
+  local key="$prefix-$SHA"
+  # actions/cache rejects keys longer than 512 characters.
+  if (( ${#key} > 512 )); then
+    echo "::error::key-prefix is too long; the key \"$key\" exceeds 512 characters"
+    exit 1
+  fi
+  echo "Cache key: $key"
+  echo "Restore key: $prefix-"
+  {
+    echo "key=$key"
+    echo "restore-key=$prefix-"
+  } >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+}
+
+if [[ "$mode" == keys ]]; then
+  keys
+  exit 0
+fi
 
 : "${CACHE_PATH:?CACHE_PATH is required}"
 
