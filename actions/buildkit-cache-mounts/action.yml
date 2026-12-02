@@ -13,11 +13,20 @@
 # post steps run only when the job succeeded. actions/cache does not save
 # on an exact key hit, and the extraction is skipped then too.
 #
+# Cache keys: callers only choose `key-prefix`. The action restores the
+# exact key <key-prefix>-<github.sha> if it exists (a re-run of the same
+# commit), else the newest entry starting with <key-prefix>-, and saves
+# under <key-prefix>-<github.sha>. Put everything that should start a fresh
+# cache (OS, arch, Go version, dependency hashes) in the prefix. In a
+# matrix, include the matrix values so jobs do not save the same key.
+#
 # Requirements:
 #   - Run this step before the build that uses the cache mounts.
 #   - Do not prune the builder later in the job; the extraction at job end
 #     reads the cache mounts as they are then.
 #   - The build must use the same builder (`builder` or BUILDX_BUILDER).
+#   - When using this action more than once in a job, give each its own
+#     `path`.
 #
 # Reference usage:
 #    env:
@@ -25,8 +34,7 @@
 #    steps:
 #      - uses: harvester/harvester-actions/actions/buildkit-cache-mounts@<sha> # main
 #        with:
-#          key: myrepo-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-#          restore-keys: myrepo-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+#          key-prefix: myrepo-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'go.mod', 'go.sum') }}
 #          mounts: |
 #            myrepo-go-mod
 #            myrepo-go-build
@@ -40,13 +48,9 @@ inputs:
   mounts:
     description: 'Newline-separated list of cache mount ids, as used in RUN --mount=type=cache,id=<id> (letters, digits, ".", "_", "-")'
     required: true
-  key:
-    description: 'GitHub Actions cache key to restore and save under; cache entries are immutable, so include something unique such as github.sha'
+  key-prefix:
+    description: 'Cache key prefix; restores <key-prefix>-<github.sha>, else the newest entry starting with <key-prefix>-, and saves under <key-prefix>-<github.sha>'
     required: true
-  restore-keys:
-    description: 'Newline-separated list of cache key prefixes to fall back to when `key` has no exact match'
-    required: false
-    default: ''
   save:
     description: 'Whether to save the cache at job end ("true"/"false"); defaults to pushes to a branch, so pull requests and tags only restore'
     required: false
@@ -65,6 +69,9 @@ inputs:
     default: 'registry.suse.com/bci/bci-busybox:latest'
 
 outputs:
+  key:
+    value: ${{ steps.keys.outputs.key }}
+    description: 'The exact cache key, <key-prefix>-<github.sha>'
   cache-hit:
     value: ${{ steps.cache-save.outputs.cache-hit || steps.cache-restore.outputs.cache-hit }}
     description: 'Whether `key` matched exactly ("true"/"false")'
@@ -72,6 +79,14 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Compute cache keys
+      id: keys
+      shell: bash
+      env:
+        KEY_PREFIX: ${{ inputs.key-prefix }}
+        SHA: ${{ github.sha }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/buildkit-cache-mounts.sh" keys
+
     - name: Prepare cache directories
       shell: bash
       env:
@@ -86,8 +101,8 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.path }}
-        key: ${{ inputs.key }}
-        restore-keys: ${{ inputs.restore-keys }}
+        key: ${{ steps.keys.outputs.key }}
+        restore-keys: ${{ steps.keys.outputs.restore-key }}
 
     - name: Restore cache (restore only)
       id: cache-restore
@@ -95,8 +110,8 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ inputs.path }}
-        key: ${{ inputs.key }}
-        restore-keys: ${{ inputs.restore-keys }}
+        key: ${{ steps.keys.outputs.key }}
+        restore-keys: ${{ steps.keys.outputs.restore-key }}
 
     # The full actions/cache has no matched-key output; inject skips itself
     # when no <id>.tar was restored.
